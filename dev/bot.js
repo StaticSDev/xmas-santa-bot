@@ -26,6 +26,7 @@ window.SANTA_BOT_CONFIG = CFG;
 
 /* capture the raw server reply for /xmas/api/score (game UI hides unknown error codes) */
 window.__botLastScoreResp = null;
+window.__botLastScoreReq = null;
 try{
   const realFetch = window.fetch;
   if(realFetch && !window.__santaBotFetchHook){
@@ -35,7 +36,11 @@ try{
       try{
         const u = typeof input === 'string' ? input : (input && input.url) || '';
         if(u.indexOf('/xmas/api/score') >= 0){
-          res.clone().json().then(d => { window.__botLastScoreResp = d; try{ console.warn('[SantaBot] /api/score response:', d); }catch(e){} }).catch(() => {});
+          try{
+            const b = init && typeof init.body === 'string' ? init.body : null;
+            window.__botLastScoreReq = b ? JSON.parse(b) : null;
+          }catch(e){}
+          res.clone().json().then(d => { window.__botLastScoreResp = d; try{ console.warn('[SantaBot] /api/score response:', d); console.warn('[SantaBot] /api/score request:', window.__botLastScoreReq); }catch(e){} }).catch(() => {});
         }
       }catch(e){}
       return res;
@@ -534,7 +539,7 @@ function checkOverResult(){
     return;
   }
   submitChecked = true; CFG.autoRestart = false;
-  uiNote = 'сервер відхилив результат' + (lastServerError ? ' (' + lastServerError + ')' : '');
+  uiNote = 'сервер відхилив результат' + (lastServerError ? ' (' + lastServerError + (lastServerError === 'implausible' ? ' — неправдоподібний результат' : '') + ')' : '');
 }
 
 function handleMenus(s){
@@ -580,7 +585,7 @@ function tick(){
   if(s.game !== lastGame){
     if(s.game === 'play'){
       lastPts = null; stuckFrames = 0; stuckX = s.P ? s.P.x : 0; jumpFrames = 0;
-      runStartAt = performance.now(); boostDone = false; window.__botLastScoreResp = null;
+      runStartAt = performance.now(); boostDone = false; window.__botLastScoreResp = null; window.__botLastScoreReq = null;
       finished = false; uiNote = '';
     }
     if(s.game === 'over'){
