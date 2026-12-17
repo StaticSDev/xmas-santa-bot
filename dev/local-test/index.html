@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
+<title>Санта над містом</title>
+<meta name="claude:search" content="Новорічна піксельна гра-платформер у браузері: Санта бігає нічними дахами міст України повз їхні пам'ятки та рекламні щити, збирає подарунки, книжки, калькулятори й глобуси, стрибає на злих Двійок і сніговиків. Керування стрілками на ПК та екранними кнопками на телефоні, три життя, значки й рейтинг. Схоже на Super Mario у зимовому місті.">
+<meta name="description" content="Новорічна гра nz.ua: допоможи Санті пробігти дахами міст України та збери всі подарунки!">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="nz.ua">
+<meta property="og:title" content="Санта над містом — новорічна гра nz.ua">
+<meta property="og:description" content="Новорічний платформер: Санта біжить дахами міст України, збирає подарунки та шкільне приладдя і перемагає злих Двійок.">
+<!-- Соцмережі не виконують JavaScript, тому адреса картинки-превʼю має бути повною. Змініть домен, якщо картинка лежатиме деінде. -->
+<meta property="og:image" content="https://v31.nz.ua/xmas/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Санта біжить дахами нічного міста — новорічна гра nz.ua">
+<meta property="og:locale" content="uk_UA">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://v31.nz.ua/xmas/img/og-image.png">
+<link rel="icon" type="image/png" href="img/santa-avatar-32.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="css/style.css" rel="stylesheet">
+</head>
+<body>
+<div id="app">
+
+<header class="top">
+  <div class="brand" id="logo-a"><img id="logo" alt="nz.ua"><b class="t" id="logo-t" hidden><i>nz</i>.ua</b><span>Санта над містом</span></div>
+  <nav class="nav" id="nav">
+    <button id="nav-menu" class="menu-btn" aria-label="Меню" aria-expanded="false">☰</button>
+    <button id="nav-rank">Рейтинг</button>
+    <button id="nav-badges" class="wide">Мої значки</button>
+    <button id="nav-new" class="wide">↻ Нова гра</button>
+    <button id="nav-help">Як грати</button>
+    <button id="nav-sound">Звук: увімк.</button>
+    <button id="nav-fs" title="На весь екран">⛶<span class="fs-l"> На весь екран</span></button>
+    <claude-share></claude-share>
+  </nav>
+</header>
+
+<main id="stage">
+<div id="frame">
+  <canvas id="cv" tabindex="0" aria-label="Ігрове поле"></canvas>
+  <div id="toast" role="status"></div>
+
+  <div id="touch" aria-hidden="true">
+    <div class="tb" id="t-left" data-l="◀"></div><div class="tb" id="t-right" data-l="▶"></div>
+    <div class="tb" id="t-jump" data-l="Стрибок"></div><div class="tb" id="t-pause" data-l="II"></div>
+    <div class="tb" id="t-fs" data-l="⛶" role="button" aria-label="На весь екран"></div>
+    <div id="fs-tip">Розгорніть гру на весь екран ⛶</div>
+  </div>
+
+  <div class="ov show" id="ov-start">
+    <div class="card">
+      <div class="eyebrow">Новорічна гра nz.ua</div>
+      <h1>Санта над містом</h1>
+      <p class="sub">Біжи дахами міст України, збирай подарунки та шкільне приладдя, перемагай злих Двійок.</p>
+      <div class="keys"><span class="ic">▲</span><span class="desk"><b>Стрибок</b> — <kbd>Пробіл</kbd> або <kbd>↑</kbd>, рух <kbd>←</kbd> <kbd>→</kbd>. Утримуй — вище, ще раз у повітрі — <b>подвійний стрибок</b>.</span><span class="mob">Кнопки <b>◀ ▶</b> — рух, <b>«Стрибок»</b> — стрибок. Утримуй — вище, ще раз у повітрі — <b>подвійний стрибок</b>.</span></div>
+      <div class="box collect"><b class="t">Збирай</b><div class="icons" id="ic-collect"></div></div>
+      <div class="box enemy"><b class="t">Стрибай зверху на ворогів</b><div class="icons" id="ic-enemy"></div></div>
+      <div class="box avoid"><b class="t">Уникай — забирають життя (вороги теж, якщо торкнутися збоку)</b><div class="icons" id="ic-avoid"></div></div>
+      <div class="fine">Білий пар із труб підкидає вгору, подарунок-пружина — ще вище. Ящик-подарунок можна штовхати. Щодня — нова траса.</div>
+      <div class="row" id="start-btns">
+        <button class="btn primary" id="btn-play">Грати</button>
+        <button class="btn" data-open="rank">Рейтинг</button>
+        <button class="btn ghost" data-open="badges">Значки</button>
+      </div>
+      <div class="row" id="help-btns" hidden><button class="btn primary" id="btn-help-ok">Зрозуміло</button></div>
+      <div class="who" id="who"></div>
+    </div>
+  </div>
+
+  <div class="ov" id="ov-name">
+    <div class="card">
+      <button class="x" data-close aria-label="Закрити">×</button>
+      <div class="eyebrow">Перед стартом</div>
+      <h2>Як тебе записати в рейтинг?</h2>
+      <p class="sub" id="name-sub">Тільки нік — без імені та прізвища.</p>
+      <form id="name-form"><input id="name-in" maxlength="16" placeholder="Твій нік" autocomplete="off"><div class="err" id="name-err"></div>
+      <div class="row"><button class="btn primary" type="submit">Грати з ніком</button><button class="btn ghost" type="button" id="btn-guest">Грати без ніку</button></div></form>
+    </div>
+  </div>
+
+  <div class="ov" id="ov-pause">
+    <div class="card">
+      <div class="eyebrow">Пауза</div>
+      <h2>Санта відпочиває</h2>
+      <div class="row" style="flex-direction:column;align-items:center;position:static">
+        <button class="btn primary" id="btn-resume">Повернутися до гри</button>
+        <button class="btn" id="btn-restart">Почати знову</button>
+        <button class="btn ghost" id="btn-quit">Завершити гру</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="ov" id="ov-over">
+    <div id="sh-back"></div>
+    <div class="card">
+      <div class="eyebrow">Кінець гри</div>
+      <h2 style="margin-bottom:0">Твій результат</h2>
+      <div class="score" id="go-score">0</div>
+      <div class="fine" id="go-best" style="margin:0"></div>
+      <div class="fine" id="go-city" style="margin:2px 0 0"></div>
+      <div class="tiles">
+        <div class="tile hi"><b id="go-gifts">0</b><span>подарунків</span></div>
+        <div class="tile"><b id="go-m">0</b><span>метрів шляху</span></div>
+        <div class="tile"><b id="go-time">0:00</b><span>час гри</span></div>
+        <div class="tile"><b id="go-kills">0</b><span>ворогів переможено</span></div>
+      </div>
+      <div class="newb" hidden><b>Нові значки</b><div id="go-newb"></div></div>
+      <div class="bars"><b class="t">Звідки бали</b><div id="go-bars"></div></div>
+      <div class="fact"><b>Цікавий факт</b><span id="go-fact"></span></div>
+      <div class="row">
+        <button class="btn primary" id="btn-again">Зіграти ще раз</button>
+        <button class="btn" id="btn-share">Поділитися</button>
+        <button class="btn ghost" data-open="rank">Рейтинг</button>
+      </div>
+      <div id="share-box" hidden>
+        <div class="sh-head"><b>Поділитися результатом</b><button type="button" class="sh-x" id="sh-close" aria-label="Закрити">×</button></div>
+        <img id="sh-card" alt="Картинка з результатом гри" hidden>
+        <button type="button" class="sh-main" id="sh-native" hidden>Поділитися…</button>
+        <div class="sh-grid">
+          <a id="sh-tg" data-net="tg" target="_blank" rel="noopener">Telegram</a><a id="sh-vb" data-net="vb" target="_blank" rel="noopener">Viber</a><button id="sh-ig" type="button" class="mob-only">Instagram</button><a id="sh-fb" data-net="fb" target="_blank" rel="noopener">Facebook</a><a id="sh-wa" data-net="wa" target="_blank" rel="noopener">WhatsApp</a><a id="sh-x" data-net="x" target="_blank" rel="noopener">X</a>
+        </div>
+        <div class="sh-tools"><button type="button" id="sh-copy">Копіювати посилання</button><button type="button" id="sh-cimg" class="desk">Копіювати картинку</button><button type="button" id="sh-dl">Завантажити картинку</button></div>
+        <div class="sh-note" id="sh-note" role="status"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ov" id="ov-rank">
+    <div class="card">
+      <button class="x" data-close aria-label="Закрити">×</button>
+      <div class="eyebrow">Рейтинг</div>
+      <h2>Найкращі Санти</h2>
+      <div class="tabs" id="rk-tabs"></div>
+      <ol class="rk" id="rk-list"></ol>
+      <div class="fine" id="rk-note"></div>
+    </div>
+  </div>
+
+  <div class="ov" id="ov-badges">
+    <div class="card">
+      <button class="x" data-close aria-label="Закрити">×</button>
+      <div class="eyebrow">Тільки для тебе</div>
+      <h2>Мої значки</h2>
+      <div class="fine" id="bd-count" style="margin-top:-6px"></div>
+      <div class="bgrid" id="bd-grid"></div>
+    </div>
+  </div>
+
+  <div id="rotate"><div><b>Поверніть телефон</b>Грати зручніше горизонтально</div></div>
+</div>
+</main>
+</div>
+<script src="speed.js"></script>
+<script src="config.js"></script>
+<script src="js/art.js"></script>
+<script src="js/game.js"></script>
+
+<script src="bot.js"></script>
+</body>
+</html>
