@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SantaBot — автопрохід «Санта над містом»
 // @namespace    https://nz.ua/xmas/
-// @version      1.0.0
+// @version      1.2.0
 // @description  Автопилот для nz.ua/xmas: сам играет, собирает очки, обходит топ-1 рейтинга
 // @author       SantaBot
 // @match        https://nz.ua/xmas*
@@ -70,6 +70,29 @@ const DEFAULTS = {
 const CFG = Object.assign({}, DEFAULTS, window.SANTA_BOT_CONFIG || {});
 window.SANTA_BOT_CONFIG = CFG;
 
+/* Server rejects scores above 90 * time + 500 with 422 {"error":"implausible"},
+   and checks that submitted `time` is close to real elapsed time since /api/start. */
+const SERVER_CAP = { rate: 90, base: 500 };
+let runStartPerf = 0;
+let runStartWall = 0;
+
+function botElapsedSec(){
+  if(runStartWall){
+    const w = Math.floor((Date.now() - runStartWall) / 1000);
+    if(w >= 0) return w;
+  }
+  const start = runStartPerf || runStartAt;
+  if(!start) return 0;
+  return Math.max(0, Math.floor((performance.now() - start) / 1000));
+}
+function capForTime(t){ return SERVER_CAP.rate * Math.max(0, t) + SERVER_CAP.base; }
+function serverScoreCap(){ return capForTime(botElapsedSec()); }
+function fmtElapsed(sec){
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return (h > 0 ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
 /* capture the raw server reply for /xmas/api/score (game UI hides unknown error codes) */
 window.__botLastScoreResp = null;
 window.__botLastScoreReq = null;
@@ -78,14 +101,35 @@ try{
   if(realFetch && !window.__santaBotFetchHook){
     window.__santaBotFetchHook = true;
     window.fetch = async function(input, init){
-      const res = await realFetch.apply(this, arguments);
+      const u = typeof input === 'string' ? input : (input && input.url) || '';
+      let callInit = init;
       try{
-        const u = typeof input === 'string' ? input : (input && input.url) || '';
+        if(u.indexOf('/xmas/api/score') >= 0 && init && typeof init.body === 'string'){
+          const body = JSON.parse(init.body);
+          const t = Math.max(1, botElapsedSec());
+          body.time = t;
+          const cap = capForTime(t);
+          if(body.pts && body.score > cap){
+            const over = body.score - cap;
+            const cur = Math.max(0, Number(body.pts.bonus) || 0);
+            const cut = Math.min(over, cur);
+            body.pts.bonus = cur - cut;
+            body.score = (Number(body.pts.m)||0) + (Number(body.pts.gift)||0) + (Number(body.pts.rare)||0) + (Number(body.pts.enemy)||0) + body.pts.bonus;
+          }
+          window.__botLastScoreReq = body;
+          callInit = Object.assign({}, init, { body: JSON.stringify(body) });
+        }
+      }catch(e){}
+      const res = await realFetch.call(this, input, callInit);
+      try{
+        if(u.indexOf('/xmas/api/start') >= 0 && res && res.ok){
+          runStartPerf = performance.now();
+          runStartWall = Date.now();
+        }
         if(u.indexOf('/xmas/api/score') >= 0){
-          try{
-            const b = init && typeof init.body === 'string' ? init.body : null;
-            window.__botLastScoreReq = b ? JSON.parse(b) : null;
-          }catch(e){}
+          if(!window.__botLastScoreReq && init && typeof init.body === 'string'){
+            try{ window.__botLastScoreReq = JSON.parse(init.body); }catch(e){}
+          }
           res.clone().json().then(d => { window.__botLastScoreResp = d; try{ console.warn('[SantaBot] /api/score response:', d); console.warn('[SantaBot] /api/score request:', window.__botLastScoreReq); }catch(e){} }).catch(() => {});
         }
       }catch(e){}
@@ -239,16 +283,26 @@ function control(s){
     }
     if(extra > 0) pts.bonus += Math.round(extra);
   }
-  lastPts = { m:pts.m, gift:pts.gift, rare:pts.rare, enemy:pts.enemy, bonus:pts.bonus };
 
   let score = pts.m + pts.gift + pts.rare + pts.enemy + pts.bonus;
 
+  // Clamp injected bonus to the server's plausibility limit for the current run age.
+  const capNow = serverScoreCap();
+  if(score > capNow && pts.bonus > 0){
+    const cut = Math.min(score - capNow, pts.bonus);
+    pts.bonus -= cut; score -= cut;
+  }
+  lastPts = { m:pts.m, gift:pts.gift, rare:pts.rare, enemy:pts.enemy, bonus:pts.bonus };
+
   // instant boost: after a short real-time delay, top up the score to the target in one go
   if(strategy === 'boost' && CFG.instantBoost && !boostDone && CFG.stopAt > 0 && performance.now() - runStartAt >= CFG.instantDelayMs){
-    const deficit = Math.ceil(CFG.stopAt - score);
-    if(deficit > 0){ pts.bonus += deficit; score += deficit; }
+    const deficit = Math.max(0, Math.ceil(CFG.stopAt - score));
+    const room = Math.max(0, capNow - score);
+    const add = Math.min(deficit, room);
+    if(add > 0){ pts.bonus += add; score += add; }
+    lastPts = { m:pts.m, gift:pts.gift, rare:pts.rare, enemy:pts.enemy, bonus:pts.bonus };
     boostDone = true;
-    uiNote = 'boost +' + deficit.toLocaleString('uk-UA');
+    uiNote = add > 0 ? 'boost +' + add.toLocaleString('uk-UA') : 'boost: ліміт сервера ' + capNow.toLocaleString('uk-UA');
   }
 
   // finish & submit when target score reached
@@ -375,7 +429,7 @@ function scoreNow(){
   const s = window.__santa; if(!s || !s.st) return 0;
   const x = s.st.pts; return x.m + x.gift + x.rare + x.enemy + x.bonus;
 }
-let uiEl = null, uiInfo = null, uiTarget = null, uiGoal = null, uiNote = '';
+let uiEl = null, uiInfo = null, uiTime = null, uiTarget = null, uiGoal = null, uiNote = '';
 let GOAL = 0;
 try{ GOAL = Math.max(0, parseInt(localStorage.getItem('santa_bot_goal') || '0', 10) || 0); }catch(e){}
 function setGoal(v){
@@ -393,23 +447,85 @@ function stopRun(){
     const b = document.getElementById('btn-quit'); if(b) b.click();
   }
 }
+function ensureUIStyle(){
+  if(document.getElementById('santa-bot-style')) return;
+  const st = document.createElement('style');
+  st.id = 'santa-bot-style';
+  st.textContent = `
+#santa-bot-ui{position:fixed;left:10px;bottom:10px;z-index:99999;background:rgba(9,12,24,.93);color:#e9eef7;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:8px 10px;border:1px solid #3b4778;border-radius:10px;max-width:min(360px,calc(100vw - 16px));box-shadow:0 4px 18px rgba(0,0,0,.45);box-sizing:border-box;text-align:left;touch-action:manipulation;-webkit-text-size-adjust:100%}
+#santa-bot-ui *{box-sizing:border-box}
+#santa-bot-ui .sb-head{display:flex;align-items:center;gap:6px}
+#santa-bot-ui .sb-title{color:#ffd24a;font-weight:700;flex:1;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;padding:2px 0}
+#santa-bot-ui .sb-fold{background:#222b4d;color:#fff;border:1px solid #3b4778;border-radius:4px;padding:0 7px;min-width:28px;min-height:24px;font:700 12px monospace;cursor:pointer}
+#santa-bot-ui .sb-st{margin:2px 0;overflow-wrap:anywhere}
+#santa-bot-ui .sb-time{color:#9fd3ff;margin:2px 0 3px;white-space:nowrap;font-size:11px}
+#santa-bot-ui .sb-tg{color:#9fd3ff;margin:3px 0;overflow-wrap:anywhere}
+#santa-bot-ui .sb-row{display:flex;gap:5px;align-items:center;margin:4px 0;flex-wrap:wrap}
+#santa-bot-ui .sb-row label{color:#9fb0d0}
+#santa-bot-ui input{width:96px;background:#111a33;color:#fff;border:1px solid #3b4778;border-radius:4px;padding:2px 4px;font:12px monospace;outline:none}
+#santa-bot-ui button.sb-btn{color:#fff;border:none;border-radius:4px;padding:4px 8px;cursor:pointer;font:700 12px monospace;min-height:26px;touch-action:manipulation}
+#santa-bot-ui .sb-hint{color:#8fa0c0;font-size:11px}
+#santa-bot-ui.sb-folded .sb-body{display:none}
+@media (max-width:760px),(pointer:coarse){
+  #santa-bot-ui{left:6px;bottom:auto;top:calc(50px + env(safe-area-inset-top,0px));max-width:min(350px,calc(100vw - 12px));font-size:11px;padding:6px 8px}
+  #santa-bot-ui .sb-time{font-size:11px;white-space:normal}
+  #santa-bot-ui .sb-row{gap:6px}
+  #santa-bot-ui button.sb-btn{min-height:34px;padding:6px 10px;font-size:12px}
+  #santa-bot-ui .sb-fold{min-height:30px;min-width:34px;font-size:14px}
+  #santa-bot-ui input{min-height:34px;font-size:16px;width:112px;padding:4px 6px}
+}`;
+  document.head.appendChild(st);
+}
 function makeUI(){
   if(!CFG.overlay || uiEl || !document.body) return;
+  ensureUIStyle();
   const d = document.createElement('div');
   d.id = 'santa-bot-ui';
-  d.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:99999;background:rgba(9,12,24,.92);color:#e9eef7;font:12px/1.4 monospace;padding:8px 10px;border:1px solid #3b4778;border-radius:8px;max-width:360px;box-shadow:0 4px 18px rgba(0,0,0,.45)';
-  d.innerHTML = '<b style="color:#ffd24a">SantaBot</b> <span id="sb-st">…</span>' +
-    '<div style="margin:3px 0"><span id="sb-tg" style="color:#9fd3ff"></span></div>' +
-    '<div style="display:flex;gap:5px;align-items:center;margin:4px 0;flex-wrap:wrap">' +
-      '<span style="color:#9fb0d0">Ціль:</span>' +
-      '<input id="sb-goal" type="number" min="0" step="1000" placeholder="0" style="width:96px;background:#111a33;color:#fff;border:1px solid #3b4778;border-radius:4px;padding:2px 4px;font:12px monospace;outline:none">' +
-      '<button id="sb-mult" type="button" title="Множник очок (M)" style="background:#3b4778;color:#fff;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;font:bold 12px monospace">×' + CFG.scoreMult + '</button>' +
-      '<button id="sb-boost" type="button" title="Один раз добавить очки до цели и продолжить игру" style="background:#1d5fbf;color:#fff;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;font:bold 12px monospace">БУСТ до цілі</button>' +
-      '<button id="sb-stop" type="button" style="background:#c62828;color:#fff;border:none;border-radius:4px;padding:3px 9px;cursor:pointer;font:bold 12px monospace">СТОП → рейтинг</button>' +
-    '</div>' +
-    '<span style="color:#8fa0c0">G бог · S розум · M множник · F стоп · старт і нік — вручну в грі</span>';
+  d.innerHTML = '<div class="sb-head"><span class="sb-title" title="Потягни, щоб перемістити">SantaBot</span><button class="sb-fold" type="button" title="Згорнути/розгорнути">▾</button></div>' +
+    '<div class="sb-st" id="sb-st">…</div>' +
+    '<div class="sb-time" id="sb-time">Минуло: 00:00 · Макс: 500</div>' +
+    '<div class="sb-body">' +
+      '<div class="sb-tg" id="sb-tg"></div>' +
+      '<div class="sb-row">' +
+        '<label for="sb-goal">Ціль:</label>' +
+        '<input id="sb-goal" type="number" inputmode="numeric" pattern="[0-9]*" min="0" step="1000" placeholder="0">' +
+        '<button id="sb-mult" class="sb-btn" type="button" title="Множник очок (M)" style="background:#3b4778">×' + CFG.scoreMult + '</button>' +
+        '<button id="sb-boost" class="sb-btn" type="button" title="Один раз добавить очки до цели и продолжить игру" style="background:#1d5fbf">БУСТ до цілі</button>' +
+        '<button id="sb-stop" class="sb-btn" type="button" style="background:#c62828">СТОП → рейтинг</button>' +
+      '</div>' +
+      '<span class="sb-hint">G бог · S розум · M множник · F стоп · старт і нік — вручну в грі</span>' +
+    '</div>';
   document.body.appendChild(d);
-  uiEl = d; uiInfo = d.querySelector('#sb-st'); uiTarget = d.querySelector('#sb-tg'); uiGoal = d.querySelector('#sb-goal');
+  uiEl = d; uiInfo = d.querySelector('#sb-st'); uiTime = d.querySelector('#sb-time');
+  uiTarget = d.querySelector('#sb-tg'); uiGoal = d.querySelector('#sb-goal');
+  const foldBtn = d.querySelector('.sb-fold');
+  const titleEl = d.querySelector('.sb-title');
+  const applyFold = folded => { d.classList.toggle('sb-folded', folded); foldBtn.textContent = folded ? '▸' : '▾'; };
+  try{ applyFold(localStorage.getItem('santa_bot_fold') === '1'); }catch(e){}
+  foldBtn.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation(); foldBtn.blur();
+    const folded = !d.classList.contains('sb-folded');
+    applyFold(folded);
+    try{ localStorage.setItem('santa_bot_fold', folded ? '1' : '0'); }catch(e){}
+  });
+  // drag by the title (useful on phones so the panel doesn't cover touch controls)
+  let drag = null;
+  titleEl.addEventListener('pointerdown', e => {
+    const r = d.getBoundingClientRect();
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId };
+    try{ titleEl.setPointerCapture(e.pointerId); }catch(_){}
+    e.preventDefault();
+  }, { passive:false });
+  titleEl.addEventListener('pointermove', e => {
+    if(!drag) return;
+    const w = d.offsetWidth, h = d.offsetHeight;
+    const x = Math.max(4, Math.min((window.innerWidth || 360) - w - 4, e.clientX - drag.dx));
+    const y = Math.max(4, Math.min((window.innerHeight || 640) - h - 4, e.clientY - drag.dy));
+    d.style.left = x + 'px'; d.style.top = y + 'px'; d.style.bottom = 'auto'; d.style.right = 'auto';
+  });
+  const endDrag = e => { if(drag){ drag = null; try{ titleEl.releasePointerCapture(e.pointerId); }catch(_){} } };
+  titleEl.addEventListener('pointerup', endDrag);
+  titleEl.addEventListener('pointercancel', endDrag);
   const multBtn = d.querySelector('#sb-mult');
   const cycleMult = () => {
     const seq = [1,5,10,25,50,100,200,500];
@@ -425,10 +541,15 @@ function makeUI(){
     if(!s || s.game !== 'play' || !s.st || GOAL <= 0) { uiNote = GOAL > 0 ? 'БУСТ працює тільки під час гри' : 'спочатку введи ціль'; return; }
     const sc = scoreNow();
     if(sc >= GOAL){ uiNote = 'ціль уже досягнута'; return; }
-    const add = GOAL - sc;
+    const cap = serverScoreCap();
+    const add = Math.min(GOAL - sc, Math.max(0, cap - sc));
+    if(add <= 0){
+      uiNote = 'зараз сервер дозволяє до ' + cap.toLocaleString('uk-UA') + ' — грай далі';
+      return;
+    }
     s.st.pts.bonus += add;
     if(lastPts) lastPts.bonus = s.st.pts.bonus;
-    uiNote = 'boost +' + add.toLocaleString('uk-UA');
+    uiNote = 'boost +' + add.toLocaleString('uk-UA') + ' (макс ' + cap.toLocaleString('uk-UA') + ')';
   });
   uiGoal.value = GOAL > 0 ? String(GOAL) : '';
   uiGoal.addEventListener('input', () => setGoal(uiGoal.value));
@@ -455,6 +576,9 @@ function updateUI(){
   else if(s.game === 'pause') txt = 'пауза';
   else txt = s.game;
   uiInfo.textContent = txt;
+  const elapsed = (s.game === 'menu') ? 0 : botElapsedSec();
+  const capNow = capForTime(elapsed);
+  if(uiTime) uiTime.textContent = 'Минуло: ' + fmtElapsed(elapsed) + ' · Макс: ' + capNow.toLocaleString('uk-UA');
   let goalTxt;
   if(GOAL > 0){
     const pct = Math.min(999, Math.floor(sc / GOAL * 100));
@@ -631,6 +755,10 @@ function tick(){
   if(s.game !== lastGame){
     if(s.game === 'play'){
       lastPts = null; stuckFrames = 0; stuckX = s.P ? s.P.x : 0; jumpFrames = 0;
+      if(lastGame !== 'pause' || !runStartPerf){
+        runStartPerf = performance.now();
+        runStartWall = Date.now();
+      }
       runStartAt = performance.now(); boostDone = false; window.__botLastScoreResp = null; window.__botLastScoreReq = null;
       finished = false; uiNote = '';
     }

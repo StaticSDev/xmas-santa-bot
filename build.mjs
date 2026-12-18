@@ -9,7 +9,7 @@ const core = fs.readFileSync(path.join(root, 'dev/bot.js'), 'utf8');
 const meta = `// ==UserScript==
 // @name         SantaBot — автопрохід «Санта над містом»
 // @namespace    https://nz.ua/xmas/
-// @version      1.0.0
+// @version      1.2.0
 // @description  Автопилот для nz.ua/xmas: сам играет, собирает очки, обходит топ-1 рейтинга
 // @author       SantaBot
 // @match        https://nz.ua/xmas*
